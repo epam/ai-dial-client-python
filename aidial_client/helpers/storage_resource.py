@@ -20,7 +20,7 @@ from aidial_client.helpers._url import enforce_trailing_slash
 StorageResourceTypeV1 = Literal["files", "conversations", "prompts"]
 """Resource types served by the /v1 storage API."""
 
-StorageResourceTypeV2 = Literal["skills"]
+StorageResourceTypeV2 = Literal["skills", "projects"]
 """Folder-shaped resource types served by the /v2 API."""
 
 AnyStorageResourceType = StorageResourceTypeV1 | StorageResourceTypeV2
@@ -31,7 +31,7 @@ def api_prefix_for(resource_type: AnyStorageResourceType) -> str:
     match resource_type:
         case "files" | "conversations" | "prompts":
             return API_PREFIX_V1
-        case "skills":
+        case "skills" | "projects":
             return API_PREFIX_V2
         case _:
             assert_never(resource_type)
@@ -283,6 +283,7 @@ class DialStorageResourceMixin(BaseModel):
     - /v1/conversations
     - /v1/prompts
     - /v2/skills
+    - /v2/projects
     """
 
     resource_type: AnyStorageResourceType
