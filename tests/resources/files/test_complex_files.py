@@ -7,14 +7,12 @@ import pytest
 from pydantic import ValidationError
 
 from aidial_client import AsyncDial, Dial
-from aidial_client._constants import API_PREFIX_V2
 from aidial_client._exception import (
     DialException,
     InvalidDialURLError,
     NotDialURLError,
 )
 from aidial_client.helpers.storage_resource import (
-    api_prefix_for,
     parse_storage_resource,
 )
 from aidial_client.types.metadata import (
@@ -274,11 +272,15 @@ def test_file_bucket_path_requirement_uses_parser_flag(
 
 
 @pytest.mark.parametrize("group", ["prompts", "conversations"])
-def test_non_file_bucket_root_follows_parser_error_order(group: str):
+def test_files_reject_non_file_bucket_root_by_resource_type(group: str):
     client, requests, _ = _make_client(False)
     url = f"{group}/test-bucket"
-    with pytest.raises(InvalidDialURLError, match="Missing bucket path"):
+    with pytest.raises(InvalidDialURLError) as exc:
         client.files.get_storage_resource(url)
+    assert (
+        exc.value.message
+        == f"Invalid resource type for URL: {group}/test-bucket\nExpected: files | skills | projects, got: {group}"
+    )
     with pytest.raises(
         InvalidDialURLError, match="Invalid resource type for URL"
     ):
@@ -287,14 +289,14 @@ def test_non_file_bucket_root_follows_parser_error_order(group: str):
 
 
 @pytest.mark.parametrize("group", ["skills", "projects"])
-def test_complex_directory_adjusts_only_filename_and_request_path(group: str):
+def test_complex_directory_keeps_trailing_slash_and_has_no_filename(group: str):
     client, requests, _ = _make_client(False)
     url = f"http://dial.core/v1/{_url(group, 'refs/')}?version=one#part"
     resource = client.files.get_storage_resource(url)
     assert resource.filename is None
     assert resource.api_path == _url(group, "refs/")
     assert resource.bucket_path == "team/resource/files/refs"
-    assert resource.relative_url == f"/v1/{_url(group, 'refs')}"
+    assert resource.relative_url == f"/v1/{_url(group, 'refs/')}"
     assert resource.absolute_url == url
     assert requests == []
 
@@ -487,7 +489,6 @@ def test_shared_parser_recognizes_v2_namespaces(
     )
     assert resource.resource_type == group
     assert resource.api_path == f"{group}/test-bucket/team/resource"
-    assert api_prefix_for(group) == API_PREFIX_V2
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
@@ -560,7 +561,7 @@ def test_file_models_keep_optional_owner_and_aliases(
             "etag": "aggregate-version",
         }
     model = model_type(**payload)
-    serialized = model.dict(by_alias=True, exclude_none=True)
+    serialized = model.model_dump(by_alias=True, exclude_none=True)
     assert serialized["resourceType"] == resource_type
     if owner == "present":
         assert isinstance(model.resource, OwningResourceMetadata)
