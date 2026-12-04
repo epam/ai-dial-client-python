@@ -22,7 +22,7 @@ class BaseMetadata(ExtraAllowModel):
     bucket: str
     url: str
     node_type: Literal["FOLDER", "ITEM"]
-    resource_type: Literal["FILE", "CONVERSATION", "PROMPT", "SKILL"]
+    resource_type: Literal["FILE", "CONVERSATION", "PROMPT", "SKILL", "PROJECT"]
 
 
 class ResourceItemMetadata(BaseMetadata):
@@ -32,21 +32,30 @@ class ResourceItemMetadata(BaseMetadata):
     author: str | None = None
 
 
+class OwningResourceMetadata(ExtraAllowModel):
+    """The resource owning a file, with its distinct aggregate ETag."""
+
+    url: str
+    etag: str
+
+
 class FileItem(ResourceItemMetadata):
     node_type: Literal["FOLDER", "ITEM"]
-    resource_type: Literal["FILE"]
+    resource_type: Literal["FILE", "SKILL", "PROJECT"]
     content_length: int | None = None
     content_type: str | None = None
+    resource: OwningResourceMetadata | None = None
 
 
 class FileMetadata(BaseMetadata):
     node_type: Literal["FOLDER", "ITEM"]
-    resource_type: Literal["FILE"]
+    resource_type: Literal["FILE", "SKILL", "PROJECT"]
     content_length: int | None = None
     content_type: str | None = None
     next_token: str | None = None
     items: list[FileItem] | None = None
     etag: str | None = None
+    resource: OwningResourceMetadata | None = None
 
 
 class ConversationItem(ResourceItemMetadata):

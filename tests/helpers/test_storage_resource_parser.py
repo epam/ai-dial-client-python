@@ -220,7 +220,7 @@ def test_parse_bucket_root_when_allowed(url, dial_api_url, resource_type):
     assert result.bucket == "my-bucket"
     assert result.bucket_path is None
     assert result.filename is None
-    assert result.api_path == f"{resource_type}/my-bucket"
+    assert result.api_path == url
 
 
 @pytest.mark.parametrize(
@@ -354,3 +354,64 @@ def test_parse_keeps_accepting_folder_urls(url):
     )
     assert result.bucket == "my-bucket"
     assert result.filename is None
+
+
+@pytest.mark.parametrize(
+    "url, resource_type",
+    [
+        ("files/my-bucket/my-folder/", "files"),
+        ("prompts/my-bucket/my-folder/", "prompts"),
+        ("conversations/my-bucket/my-folder/", "conversations"),
+        ("skills/my-bucket/my-folder/", "skills"),
+        ("projects/my-bucket/my-folder/", "projects"),
+    ],
+)
+@pytest.mark.parametrize("absolute", [False, True])
+def test_parse_directory_keeps_trailing_slash(url, resource_type, absolute):
+    api_url = "https://dial.core/v1/"
+    result = parse_storage_resource(
+        url=f"{api_url}{url}" if absolute else url,
+        dial_api_url=api_url,
+        expected_resource_type=resource_type,
+    )
+    assert result.api_path == url
+    assert result.relative_url == f"/v1/{url}"
+    assert result.bucket_path == "my-folder"
+    assert result.filename is None
+
+
+def test_parse_file_has_no_trailing_slash():
+    result = parse_storage_resource(
+        url="files/my-bucket/my-file.txt", dial_api_url="https://dial.core/v1/"
+    )
+    assert result.api_path == "files/my-bucket/my-file.txt"
+    assert result.relative_url == "/v1/files/my-bucket/my-file.txt"
+    assert result.filename == "my-file.txt"
+
+
+@pytest.mark.parametrize(
+    "url, api_path, filename",
+    [
+        # "?" in a relative URL is part of the name, not a query.
+        ("files/my-bucket/a?b/", "files/my-bucket/a%3Fb/", None),
+        ("files/my-bucket/dir/?", "files/my-bucket/dir/%3F", "%3F"),
+        ("files/my-bucket/what?", "files/my-bucket/what%3F", "what%3F"),
+        # A real query of an absolute URL is not part of the path.
+        (
+            "https://dial.core/v1/files/my-bucket/dir/?x=y",
+            "files/my-bucket/dir/",
+            None,
+        ),
+        (
+            "https://dial.core/v1/files/my-bucket/file.txt?x=a/",
+            "files/my-bucket/file.txt",
+            "file.txt",
+        ),
+    ],
+)
+def test_parse_directory_is_decided_by_path_not_query(url, api_path, filename):
+    result = parse_storage_resource(
+        url=url, dial_api_url="https://dial.core/v1/"
+    )
+    assert result.api_path == api_path
+    assert result.filename == filename
