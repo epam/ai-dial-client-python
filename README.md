@@ -27,6 +27,7 @@
     - [Without Streaming](#without-streaming)
     - [With Streaming](#with-streaming)
   - [Working with Files](#working-with-files)
+    - [Skill and Project Files](#skill-and-project-files)
     - [Working with URLs](#working-with-urls)
     - [Uploading Files](#uploading-files)
     - [Downloading Files](#downloading-files)
@@ -494,6 +495,77 @@ ChatCompletionChunk(
 ```
 
 ### Working with Files
+
+#### Skill and Project Files
+
+`client.files` also reads, describes, uploads and deletes files inside existing skills and projects when the DIAL Core deployment supports their `/v1` file routes. Use the existing logical URLs, including the structural `files` segment:
+
+```text
+files/my-bucket/report.csv
+skills/my-bucket/team/my-skill/files/refs/example.md
+projects/my-bucket/my-project/files/context/report.csv
+```
+
+These operations use `/v1/{url}` for content and mutations, and `/v1/metadata/{url}` for metadata. Absolute URLs under the configured Core `/v1/` base are also accepted. Whole-resource URLs such as `skills/my-bucket/my-skill` are not file URLs; use the [Skills interface](#skills) for those. Existing native skills references continue using `/v2`.
+
+The same methods are available on sync and async clients. For a conditional update, use the file's ETag from metadata:
+
+```python
+url = "skills/my-bucket/team/my-skill/files/refs/example.md"
+
+# Sync client
+metadata = sync_client.files.get_metadata(url)
+if metadata.etag is None:
+    raise ValueError("A file ETag is required for a conditional update")
+result = sync_client.files.download(url, etag_if_match=metadata.etag)
+content = result.get_content()
+written = sync_client.files.upload(
+    url,
+    file=("example.md", content, "text/markdown"),
+    etag_if_match=metadata.etag,
+)
+
+# Async client
+metadata = await async_client.files.get_metadata(url)
+if metadata.etag is None:
+    raise ValueError("A file ETag is required for a conditional update")
+async with async_client.files.stream_download(
+    url, etag_if_match=metadata.etag
+) as result:
+    content = await result.aget_content()
+written = await async_client.files.upload(
+    url,
+    file=("example.md", content, "text/markdown"),
+    etag_if_match=metadata.etag,
+)
+```
+
+Use `etag_if_none_match="*"` on upload to create a file only if it is absent. Delete accepts the file's `etag_if_match` as well. Creation and conditional checking are enforced by Core; the SDK neither creates the owning skill/project nor automatically selects or retries ETags.
+
+`FileMetadata` and upload/listing `FileItem` models accept `resource_type="FILE"`, `"SKILL"` or `"PROJECT"`. For example, a skill file metadata response can be:
+
+```json
+{
+  "bucket": "my-bucket",
+  "name": "example.md",
+  "url": "skills/my-bucket/team/my-skill/files/refs/example.md",
+  "nodeType": "ITEM",
+  "resourceType": "SKILL",
+  "contentLength": 7,
+  "contentType": "text/markdown",
+  "etag": "file-version",
+  "resource": {
+    "url": "skills/my-bucket/team/my-skill",
+    "etag": "aggregate-version"
+  }
+}
+```
+
+The optional `resource` field is typed as `OwningResourceMetadata` from `aidial_client.types.metadata`, with `url` and `etag` fields. It is `None` when absent. `metadata.etag` identifies the file; `metadata.resource.etag` identifies the entire owning resource and must not be substituted for the file ETag. The new optional field follows the existing model serialization options and may appear as `null` in serialized models. It does not grant access to the resource.
+
+`.../my-skill/files` and `.../my-skill/files/` address the skill file tree; `get_metadata()` returns the corresponding Core response. A leaf named `files` has the URL `.../my-skill/files/files`. The SDK rejects explicit directory URLs for byte download, as before; Core validates resource roots, subfolders and mutation targets.
+
+`move_to()` and `copy_to()` remain limited to ordinary `files/...` URLs for both source and destination. Cross-namespace file copy/move is not enabled by this extension. Metadata keeps the existing `limit` and `token` parameters; no new query flags or error mappings are introduced.
 
 #### Working with URLs
 
