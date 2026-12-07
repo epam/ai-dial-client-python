@@ -18,7 +18,7 @@ enough path for its route.**
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
-from typing import Self, overload
+from typing import Literal, Self, overload
 from urllib.parse import unquote
 
 import httpx
@@ -29,7 +29,6 @@ from aidial_client._internal_types._http_request import FinalRequestOptions
 from aidial_client._utils._dict import remove_none
 from aidial_client.helpers.storage_resource import (
     DialStorageResourceMixin,
-    StorageResourceTypeV2,
     _percent_encode_relative_url,
     _storage_error_processor,
     split_relative_segments,
@@ -69,7 +68,7 @@ def _validate_bucket(bucket: str) -> str:
 class _RefCommon(DialStorageResourceMixin):
     """State and URL parsing shared by both kinds of reference."""
 
-    resource_type: StorageResourceTypeV2 = "skills"
+    resource_type: Literal["skills"] = "skills"
     bucket: str | None = None
     """None means "the caller's own bucket", resolved at terminal-call time."""
 

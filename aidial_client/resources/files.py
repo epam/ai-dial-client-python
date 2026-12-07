@@ -15,7 +15,7 @@ from aidial_client._internal_types._http_request import (
 from aidial_client._utils._dict import remove_none
 from aidial_client.helpers.storage_resource import (
     DialStorageResourceMixin,
-    StorageResourceTypeV1,
+    StorageResourceType,
     _storage_error_processor,
 )
 from aidial_client.resources.base import AsyncResource, Resource
@@ -29,17 +29,21 @@ def _move_copy_body(
     source: str | PurePosixPath,
     destination: str | PurePosixPath,
     overwrite: bool,
-) -> dict[str, object]:
+) -> dict[str, str | bool]:
     return {
-        "sourceUrl": resource.get_api_path(source),
-        "destinationUrl": resource.get_api_path(destination),
+        "sourceUrl": resource.get_api_path(
+            source, expected_resource_type=["files"]
+        ),
+        "destinationUrl": resource.get_api_path(
+            destination, expected_resource_type=["files"]
+        ),
         "overwrite": overwrite,
     }
 
 
 class Files(Resource, DialStorageResourceMixin):
     metadata: Metadata
-    resource_type: StorageResourceTypeV1 = "files"
+    resource_type: list[StorageResourceType] = ["files", "skills", "projects"]
 
     def upload(
         self,
@@ -145,7 +149,7 @@ class Files(Resource, DialStorageResourceMixin):
 
 class AsyncFiles(AsyncResource, DialStorageResourceMixin):
     metadata: AsyncMetadata
-    resource_type: StorageResourceTypeV1 = "files"
+    resource_type: list[StorageResourceType] = ["files", "skills", "projects"]
 
     async def upload(
         self,

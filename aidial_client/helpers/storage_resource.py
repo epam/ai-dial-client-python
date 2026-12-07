@@ -1,5 +1,5 @@
 from pathlib import PurePosixPath
-from typing import Literal, assert_never, cast, get_args
+from typing import Literal, cast, get_args
 from urllib.parse import quote, unquote, urljoin, urlparse, urlsplit
 
 import httpx
@@ -15,26 +15,17 @@ from aidial_client._exception import (
 )
 from aidial_client._internal_types._http_request import FinalRequestOptions
 from aidial_client._utils._dict import remove_none
+from aidial_client._utils._list import flatten_to_list, intersect_lists
 from aidial_client.helpers._url import enforce_trailing_slash
 
 StorageResourceTypeV1 = Literal["files", "conversations", "prompts"]
 """Resource types served by the /v1 storage API."""
 
-StorageResourceTypeV2 = Literal["skills"]
+StorageResourceTypeV2 = Literal["skills", "projects"]
 """Folder-shaped resource types served by the /v2 API."""
 
-AnyStorageResourceType = StorageResourceTypeV1 | StorageResourceTypeV2
-
-
-def api_prefix_for(resource_type: AnyStorageResourceType) -> str:
-    """The API prefix that serves ``resource_type``."""
-    match resource_type:
-        case "files" | "conversations" | "prompts":
-            return API_PREFIX_V1
-        case "skills":
-            return API_PREFIX_V2
-        case _:
-            assert_never(resource_type)
+StorageResourceType = StorageResourceTypeV1 | StorageResourceTypeV2
+_StorageResourceType = StorageResourceType | list[StorageResourceType]
 
 
 def _percent_encode_relative_url(url: str) -> str:
@@ -125,12 +116,8 @@ def _storage_error_processor(
     return None
 
 
-def _is_directory(s: str) -> bool:
-    return s.endswith("/")
-
-
 class DialStorageResource(BaseModel):
-    resource_type: AnyStorageResourceType
+    resource_type: StorageResourceType
 
     """Bucket name, like 'my-bucket'"""
     bucket: str
@@ -161,7 +148,7 @@ def safe_parse_storage_resource(
     *,
     url: str,
     dial_api_url: str,
-    expected_resource_type: AnyStorageResourceType | None = None,
+    expected_resource_types: list[StorageResourceType] | None = None,
     allow_empty_bucket_path: bool = False,
 ) -> DialStorageResource | NotDialURLError | InvalidDialURLError:
     """
@@ -224,37 +211,49 @@ def safe_parse_storage_resource(
         )
     # If user provided expected resource type, check it
     if (
-        expected_resource_type is not None
-        and parsed_resource_type != expected_resource_type
+        expected_resource_types is not None
+        and parsed_resource_type not in expected_resource_types
     ):
         return InvalidDialURLError(
             f"Invalid resource type for URL: {url}\n"
-            f"Expected: {expected_resource_type}, got: {parsed_resource_type}"
+            f"Expected: {' | '.join(expected_resource_types)}, "
+            f"got: {parsed_resource_type}"
         )
+
+    # PurePosixPath drops the trailing slash, but Core tells a folder from a
+    # file by it
+    is_directory = url_parsed.path.endswith("/")
+    api_path_str = str(api_path)
+    relative_url_str = str(url_path_parsed)
+    if is_directory:
+        if not api_path_str.endswith("/"):
+            api_path_str += "/"
+        if not relative_url_str.endswith("/"):
+            relative_url_str += "/"
 
     if len(api_path.parents) < 3:
         if not allow_empty_bucket_path:
             return InvalidDialURLError(f"Missing bucket path in URL: {url}")
         # The URL is "{resource_type}/{bucket}" - the bucket itself.
         return DialStorageResource(
-            resource_type=cast(AnyStorageResourceType, parsed_resource_type),
+            resource_type=cast(StorageResourceType, parsed_resource_type),
             absolute_url=absolute_url,
-            api_path=str(api_path),
+            api_path=api_path_str,
             bucket=api_path.name,
             bucket_path=None,
-            relative_url=str(url_path_parsed),
+            relative_url=relative_url_str,
             filename=None,
         )
 
     bucket_path = api_path.parents[len(api_path.parents) - 3]
     return DialStorageResource(
-        resource_type=cast(AnyStorageResourceType, parsed_resource_type),
+        resource_type=cast(StorageResourceType, parsed_resource_type),
         absolute_url=absolute_url,
-        api_path=str(api_path),
+        api_path=api_path_str,
         bucket=str(bucket_path.relative_to(resource_path)),
         bucket_path=str(api_path.relative_to(bucket_path)),
-        relative_url=str(url_path_parsed),
-        filename=url_path_parsed.name if not _is_directory(url) else None,
+        relative_url=relative_url_str,
+        filename=None if is_directory else url_path_parsed.name,
     )
 
 
@@ -262,13 +261,15 @@ def parse_storage_resource(
     *,
     url: str,
     dial_api_url: str,
-    expected_resource_type: AnyStorageResourceType | None = None,
+    expected_resource_type: list[StorageResourceType]
+    | StorageResourceType
+    | None = None,
     allow_empty_bucket_path: bool = False,
 ) -> DialStorageResource:
     result = safe_parse_storage_resource(
         url=url,
         dial_api_url=dial_api_url,
-        expected_resource_type=expected_resource_type,
+        expected_resource_types=flatten_to_list(expected_resource_type),
         allow_empty_bucket_path=allow_empty_bucket_path,
     )
     if isinstance(result, NotDialURLError | InvalidDialURLError):
@@ -283,20 +284,18 @@ class DialStorageResourceMixin(BaseModel):
     - /v1/conversations
     - /v1/prompts
     - /v2/skills
+    - /v2/projects
     """
 
-    resource_type: AnyStorageResourceType
+    resource_type: _StorageResourceType
     dial_api_url: str
-
-    def get_api_prefix(self) -> str:
-        """The API prefix serving this resource, implied by its type."""
-        return api_prefix_for(self.resource_type)
 
     def get_storage_resource(
         self,
         url: str | PurePosixPath,
         *,
         allow_empty_bucket_path: bool = False,
+        expected_resource_type: _StorageResourceType | None = None,
     ) -> DialStorageResource:
         """
         Get the storage resource object from the URL
@@ -311,7 +310,9 @@ class DialStorageResourceMixin(BaseModel):
         return parse_storage_resource(
             url=str(url),
             dial_api_url=self.dial_api_url,
-            expected_resource_type=self.resource_type,
+            expected_resource_type=intersect_lists(
+                self.resource_type, expected_resource_type
+            ),
             allow_empty_bucket_path=allow_empty_bucket_path,
         )
 
@@ -320,13 +321,16 @@ class DialStorageResourceMixin(BaseModel):
         url: str | PurePosixPath,
         *,
         allow_empty_bucket_path: bool = False,
+        expected_resource_type: _StorageResourceType | None = None,
     ) -> str:
         """
         Convert URL, that could relative or absolute, to relative,
         percent-encoded API path.
         """
         return self.get_storage_resource(
-            url, allow_empty_bucket_path=allow_empty_bucket_path
+            url,
+            allow_empty_bucket_path=allow_empty_bucket_path,
+            expected_resource_type=expected_resource_type,
         ).api_path
 
     def get_display_name(self, url: str | PurePosixPath) -> str | None:
@@ -348,7 +352,7 @@ class DialStorageResourceMixin(BaseModel):
 
         options = FinalRequestOptions(
             method="GET",
-            url=urljoin(self.get_api_prefix(), storage_resource.api_path),
+            url=urljoin(API_PREFIX_V1, storage_resource.api_path),
             headers=remove_none(
                 {
                     "If-Match": etag_if_match,
