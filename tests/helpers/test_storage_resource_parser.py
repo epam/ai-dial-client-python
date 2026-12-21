@@ -415,3 +415,62 @@ def test_parse_directory_is_decided_by_path_not_query(url, api_path, filename):
     )
     assert result.api_path == api_path
     assert result.filename == filename
+
+
+_LOCAL_API_URL = "http://localhost:8080/v1/"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # data: URLs have no netloc; they must not be treated as relative.
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAE",
+        # Base64 routinely contains "//" (an empty segment) and leading "/".
+        "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ//AAAA",
+        "data:image/jpeg;base64,/9j/4AAQ",
+        "blob:https://example.com/550e8400-e29b-41d4-a716-446655440000",
+        # External URLs: their path is none of our business.
+        "https://example.com/a.png",
+        "https://example.com/a//b.png",
+        "https://example.com/x/../b.png",
+        "https://example.com/files/my-bucket/%2e%2e/x.png",
+        # Scheme-relative URL to another host.
+        "//example.com/files/my-bucket/a.png",
+        # Same host, different port is a different origin.
+        "http://localhost:9090/v1/files/bucket/a.png",
+    ],
+)
+def test_parse_non_dial_url_is_not_dial_url_error(url):
+    # Consumers answer "is this a DIAL URL?" by catching NotDialURLError.
+    with pytest.raises(NotDialURLError):
+        parse_storage_resource(url=url, dial_api_url=_LOCAL_API_URL)
+
+
+@pytest.mark.parametrize(
+    "url, api_path",
+    [
+        ("files/bucket/a.png", "files/bucket/a.png"),
+        ("http://localhost:8080/v1/files/bucket/a.png", "files/bucket/a.png"),
+        # Scheme is case-insensitive.
+        ("HTTP://localhost:8080/v1/files/bucket/a.png", "files/bucket/a.png"),
+        # ":" in a later segment does not make a relative path absolute.
+        ("files/bucket/a:b.png", "files/bucket/a%3Ab.png"),
+    ],
+)
+def test_parse_dial_url_still_parsed(url, api_path):
+    result = parse_storage_resource(url=url, dial_api_url=_LOCAL_API_URL)
+    assert result.api_path == api_path
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # DIAL-origin URLs keep the full validation.
+        "http://localhost:8080/v1/files/bucket//a.png",
+        "http://localhost:8080/v1/files/bucket/%2e%2e/other/a.png",
+        "//localhost:8080/v1/files/bucket/a.png",
+    ],
+)
+def test_parse_dial_origin_url_still_validated(url):
+    with pytest.raises(InvalidDialURLError):
+        parse_storage_resource(url=url, dial_api_url=_LOCAL_API_URL)

@@ -164,6 +164,13 @@ def safe_parse_storage_resource(
     the request is built.
     """
     dial_api_url = enforce_trailing_slash(dial_api_url)
+
+    url_split = urlsplit(url)
+    if (url_split.scheme or url_split.netloc) and (
+        url_split.netloc != urlsplit(dial_api_url).netloc
+    ):
+        return NotDialURLError(message=f"Provided URL is not DIAL URL: {url}")
+
     if url.startswith("/"):
         return InvalidDialURLError(f"Root-relative URL is forbidden: {url}")
     if url.startswith((API_PREFIX_V1, API_PREFIX_V2)):
@@ -174,7 +181,7 @@ def safe_parse_storage_resource(
     # Reject traversal on the raw string, before urljoin below resolves it:
     # _percent_encode_relative_url leaves ".." intact (quote treats "." as
     # always-safe), so urljoin would silently retarget another bucket.
-    url_path = urlsplit(url).path.lstrip("/")
+    url_path = url_split.path.lstrip("/")
     if url_path:
         try:
             split_relative_segments(url_path, "url", allow_trailing_slash=True)
