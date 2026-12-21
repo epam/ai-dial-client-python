@@ -164,10 +164,11 @@ def safe_parse_storage_resource(
     the request is built.
     """
     dial_api_url = enforce_trailing_slash(dial_api_url)
+    dial_api_parsed = urlparse(dial_api_url)
 
     url_split = urlsplit(url)
     if (url_split.scheme or url_split.netloc) and (
-        url_split.netloc != urlsplit(dial_api_url).netloc
+        url_split.netloc != dial_api_parsed.netloc
     ):
         return NotDialURLError(message=f"Provided URL is not DIAL URL: {url}")
 
@@ -190,9 +191,6 @@ def safe_parse_storage_resource(
 
     absolute_url = urljoin(dial_api_url, _percent_encode_relative_url(url))
     url_parsed = urlparse(absolute_url)
-    dial_api_parsed = urlparse(dial_api_url)
-    if url_parsed.netloc != dial_api_parsed.netloc:
-        return NotDialURLError(message=f"Provided URL is not DIAL URL: {url}")
     try:
         url_path_parsed = PurePosixPath(url_parsed.path)
         api_path = url_path_parsed.relative_to(dial_api_parsed.path)
